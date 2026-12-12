@@ -688,15 +688,8 @@ public static class ReadOnlySpanCharExtension
             if (ac == bc)
                 continue;
 
-            if ((ac | bc) > 0x7Fu)
-                return false;
-
-            if (ac - 'A' <= 25u)
-                ac += 32u;
-            if (bc - 'A' <= 25u)
-                bc += 32u;
-
-            if (ac != bc)
+            uint folded = ac | 0x20u;
+            if (folded != (bc | 0x20u) || folded - 'a' > 25u)
                 return false;
         }
 
