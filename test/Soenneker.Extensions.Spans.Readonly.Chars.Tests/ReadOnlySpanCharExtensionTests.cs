@@ -10,6 +10,15 @@ public sealed class ReadOnlySpanCharExtensionTests : UnitTest
     #region IsWhiteSpace Tests
 
     [Test]
+    public void SplitTrimmedNonEmpty_skips_long_runs_between_and_around_values()
+    {
+        string run = new string('|', 2048);
+        string input = run + " a " + run + " b " + run;
+        input.AsSpan().SplitTrimmedNonEmpty('|').Should().Equal("a", "b");
+        run.AsSpan().SplitTrimmedNonEmpty('|').Should().BeEmpty();
+    }
+
+    [Test]
     public void IsWhiteSpace_EmptySpan_ReturnsTrue()
     {
         ReadOnlySpan<char> span = "";

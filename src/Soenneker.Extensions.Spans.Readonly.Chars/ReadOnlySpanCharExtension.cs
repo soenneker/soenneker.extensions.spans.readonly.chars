@@ -128,6 +128,14 @@ public static class ReadOnlySpanCharExtension
                     pairs[count++] = trimmedStart;
                     pairs[count++] = length;
                 }
+                else if (start == end)
+                {
+                    // Skip a whole run of empty fields in one search.
+                    int offset = span[start..].IndexOfAnyExcept(separator);
+                    if (offset < 0)
+                        break;
+                    end += offset - 1;
+                }
 
                 if (end == span.Length)
                     break;
