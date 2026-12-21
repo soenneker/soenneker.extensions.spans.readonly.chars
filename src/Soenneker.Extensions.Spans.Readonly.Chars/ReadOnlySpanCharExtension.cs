@@ -26,15 +26,17 @@ public static class ReadOnlySpanCharExtension
     [Pure, MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static bool IsWhiteSpace(this ReadOnlySpan<char> span)
     {
-        int len = span.Length;
-        if (len == 0)
-            return true;
-
-        ref char r0 = ref MemoryMarshal.GetReference(span);
-
-        for (int i = 0; i < len; i++)
+        if (span.Length >= 16 && span[0] == ' ')
         {
-            if (!Unsafe.Add(ref r0, i).IsWhiteSpaceFast())
+            int firstOther = span.IndexOfAnyExcept(' ');
+            if (firstOther < 0)
+                return true;
+            span = span[firstOther..];
+        }
+
+        foreach (char c in span)
+        {
+            if (!c.IsWhiteSpaceFast())
                 return false;
         }
 
