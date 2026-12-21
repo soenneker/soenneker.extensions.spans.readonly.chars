@@ -32,4 +32,34 @@ public class PerformanceRegressionTests
         (prefix + "é").AsSpan().EqualsAsciiIgnoreCase((upper + "é").AsSpan()).Should().BeTrue();
         (prefix + "é").AsSpan().EqualsAsciiIgnoreCase((upper + "É").AsSpan()).Should().BeFalse();
     }
+
+    [Test]
+    public void Long_separator_runs_preserve_ranges_and_unicode_boundaries()
+    {
+        Span<Range> ranges = stackalloc Range[2];
+        string breaks = new string('\r', 90) + new string('\n', 90);
+        string padding = new string(' ', 64) + "\u3000";
+        string lines = breaks + padding + "one" + padding + breaks + "two" + breaks;
+        lines.AsSpan().SplitNonEmptyLineRanges(ranges).Should().Be(2);
+        lines[ranges[0]].Should().Be("one");
+        lines[ranges[1]].Should().Be("two");
+        lines.AsSpan().TrimCrlf().ToString().Should().Be(padding + "one" + padding + breaks + "two");
+
+        string commas = new string(',', 128);
+        string list = commas + "one" + commas + "two,three";
+        list.AsSpan().SplitCommaRanges(ranges).Should().Be(2);
+        list[ranges[0]].Should().Be("one");
+        list[ranges[1]].Should().Be("two");
+    }
+
+    [Test]
+    public void Long_tokens_keep_unicode_and_fold_only_ascii()
+    {
+        string word = new string('a', 64) + "\u00c4";
+        var set = new System.Collections.Generic.HashSet<string>();
+        (word + "\u3000" + word + "  next").AsSpan().AddTokens(set);
+        set.SetEquals(new[] { word, "next" }).Should().BeTrue();
+        word.AsSpan().EqualsAsciiIgnoreCase(word.ToUpperInvariant()).Should().BeTrue();
+        word.AsSpan().EqualsAsciiIgnoreCase(word.ToLowerInvariant()).Should().BeFalse();
+    }
 }

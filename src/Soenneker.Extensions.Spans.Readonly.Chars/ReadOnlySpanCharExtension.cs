@@ -412,6 +412,13 @@ public static class ReadOnlySpanCharExtension
             if (separator < 0)
                 break;
             position = end + 1;
+            if (separator == 0 && count < ranges.Length)
+            {
+                int next = input[position..].IndexOfAnyExcept(',');
+                if (next < 0)
+                    break;
+                position += next;
+            }
         }
         return count;
     }
@@ -442,24 +449,38 @@ public static class ReadOnlySpanCharExtension
             int lineEnd = rel < 0 ? len : pos + rel;
 
             int start = pos;
-            while (start < lineEnd && input[start].IsWhiteSpaceFast())
-                start++;
-
             int end = lineEnd;
-            while (end > start && input[end - 1].IsWhiteSpaceFast())
-                end--;
+            if (lineEnd - pos >= 16)
+            {
+                start += LeadingWhitespaceCount(input[pos..lineEnd]);
+                end -= TrailingWhitespaceCount(input[start..lineEnd]);
+            }
+            else
+            {
+                while (start < lineEnd && input[start].IsWhiteSpaceFast())
+                    start++;
+                while (end > start && input[end - 1].IsWhiteSpaceFast())
+                    end--;
+            }
 
             if (start < end)
                 ranges[count++] = start..end;
+            else if (lineEnd < len)
+            {
+                int next = input[lineEnd..].IndexOfAnyExcept('\r', '\n');
+                if (next < 0)
+                    break;
+
+                pos = lineEnd + next;
+                continue;
+            }
 
             if (lineEnd >= len)
                 break;
 
-            int next = lineEnd + 1;
-            if (input[lineEnd] == '\r' && next < len && input[next] == '\n')
-                next++;
-
-            pos = next;
+            pos = lineEnd + 1;
+            if (input[lineEnd] == '\r' && pos < len && input[pos] == '\n')
+                pos++;
         }
 
         return count;
@@ -497,24 +518,12 @@ public static class ReadOnlySpanCharExtension
     [Pure, MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static ReadOnlySpan<char> TrimCrlf(this ReadOnlySpan<char> span)
     {
-        var start = 0;
-        int end = span.Length;
+        int start = span.IndexOfAnyExcept('\r', '\n');
+        if (start < 0)
+            return span[span.Length..];
 
-        while (start < end)
-        {
-            char c = span[start];
-            if (c != '\r' && c != '\n') break;
-            start++;
-        }
-
-        while (end > start)
-        {
-            char c = span[end - 1];
-            if (c != '\r' && c != '\n') break;
-            end--;
-        }
-
-        return span.Slice(start, end - start);
+        int end = span.LastIndexOfAnyExcept('\r', '\n');
+        return span[start..(end + 1)];
     }
 
     /// <summary>
@@ -537,11 +546,19 @@ public static class ReadOnlySpanCharExtension
     [Pure, MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static int LeadingWhitespaceCount(this ReadOnlySpan<char> span)
     {
-        var i = 0;
-        while (i < span.Length && span[i]
-                   .IsWhiteSpaceFast())
-            i++;
-        return i;
+        int start = 0;
+        if (span.Length >= 16 && span[0] == ' ')
+        {
+            int next = span.IndexOfAnyExcept(' ');
+            if (next < 0)
+                return span.Length;
+            start = next;
+        }
+
+        while (start < span.Length && span[start].IsWhiteSpaceFast())
+            start++;
+
+        return start;
     }
 
     /// <summary>
@@ -553,11 +570,14 @@ public static class ReadOnlySpanCharExtension
     [Pure, MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static int TrailingWhitespaceCount(this ReadOnlySpan<char> span)
     {
-        int i = span.Length;
-        while (i > 0 && span[i - 1]
-                   .IsWhiteSpaceFast())
-            i--;
-        return span.Length - i;
+        int end = span.Length;
+        if (end >= 16 && span[^1] == ' ')
+            end = span.LastIndexOfAnyExcept(' ') + 1;
+
+        while (end > 0 && span[end - 1].IsWhiteSpaceFast())
+            end--;
+
+        return span.Length - end;
     }
 
     /// <summary>
@@ -624,9 +644,8 @@ public static class ReadOnlySpanCharExtension
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static void SkipWhitespace(this ReadOnlySpan<char> span, ref int idx)
     {
-        while ((uint)idx < (uint)span.Length && span[idx]
-                   .IsWhiteSpaceFast())
-            idx++;
+        if ((uint)idx < (uint)span.Length)
+            idx += LeadingWhitespaceCount(span[idx..]);
     }
 
     /// <summary>
@@ -645,14 +664,20 @@ public static class ReadOnlySpanCharExtension
 
         while (k < value.Length)
         {
-            while ((uint)k < (uint)value.Length && value[k]
-                       .IsWhiteSpaceFast())
-                k++;
+            if (value[k].IsWhiteSpaceFast())
+                k += LeadingWhitespaceCount(value[k..]);
 
             if (k >= value.Length)
                 break;
 
             int start = k;
+
+            // Skip the vector search for likely short words. Only printable non-space ASCII is safe to skip.
+            if (value.Length - k >= 32 && value[k + 3] > ' ')
+            {
+                int stop = value[k..].IndexOfAnyExceptInRange('!', '~');
+                k = stop < 0 ? value.Length : k + stop;
+            }
 
             while ((uint)k < (uint)value.Length && !value[k]
                        .IsWhiteSpaceFast())
@@ -664,6 +689,10 @@ public static class ReadOnlySpanCharExtension
                 lookup.Add(token);
             else
                 set!.Add(token.ToString());
+
+            // The scan stopped on a separator unless this was the final token.
+            if (k < value.Length)
+                k++;
         }
     }
 
@@ -682,8 +711,17 @@ public static class ReadOnlySpanCharExtension
         if (a.Length != b.Length)
             return false;
 
-        if (a.Length >= 32 && Ascii.IsValid(a) && Ascii.IsValid(b))
-            return a.Equals(b, StringComparison.OrdinalIgnoreCase);
+        if (a.Length >= 32)
+        {
+            if (a == b || Ascii.EqualsIgnoreCase(a, b))
+                return true;
+
+            if (Ascii.IsValid(a) || Ascii.IsValid(b))
+                return false;
+
+            if (a.SequenceEqual(b))
+                return true;
+        }
 
         ref char ra = ref MemoryMarshal.GetReference(a);
         ref char rb = ref MemoryMarshal.GetReference(b);
