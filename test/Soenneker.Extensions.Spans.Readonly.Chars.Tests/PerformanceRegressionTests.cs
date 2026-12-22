@@ -7,6 +7,13 @@ namespace Soenneker.Extensions.Spans.Readonly.Chars.Tests;
 public class PerformanceRegressionTests
 {
     [Test]
+    public void Split_preserves_distinct_fields_with_matching_suffixes_and_repeated_trimmed_text()
+    {
+        string input = " \u3000test, test ,rest,, 0,9,\u0661,\u3000test, ";
+        input.AsSpan().SplitTrimmedNonEmpty(',').Should().Equal("test", "test", "rest", "0", "9", "\u0661", "test");
+    }
+
+    [Test]
     public void Split_handles_pooled_range_growth_and_unicode_trimming()
     {
         string[] expected = Enumerable.Range(0, 300).Select(i => i.ToString()).ToArray();

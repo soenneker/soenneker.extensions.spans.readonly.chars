@@ -150,8 +150,13 @@ public static class ReadOnlySpanCharExtension
                 return [];
 
             var result = new string[count / 2];
+            string previous = string.Empty;
             for (int i = 0; i < result.Length; i++)
-                result[i] = span.Slice(pairs[i * 2], pairs[i * 2 + 1]).ToString();
+            {
+                ReadOnlySpan<char> field = span.Slice(pairs[i * 2], pairs[i * 2 + 1]);
+                previous = MaterializeField(field, previous);
+                result[i] = previous;
+            }
             return result;
         }
         finally
@@ -159,6 +164,23 @@ public static class ReadOnlySpanCharExtension
             if (rented is not null)
                 ArrayPool<int>.Shared.Return(rented);
         }
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static string MaterializeField(ReadOnlySpan<char> field, string previous)
+    {
+        if (field.IsEmpty)
+            return string.Empty;
+
+        // Reuse the runtime's cached decimal strings for individual ASCII digits.
+        if (field.Length == 1 && char.IsAsciiDigit(field[0]))
+            return ((uint)(field[0] - '0')).ToString(System.Globalization.CultureInfo.InvariantCulture);
+
+        // A differing suffix rules out repeated fields without rescanning a shared prefix.
+        if (field.Length == previous.Length && field[^1] == previous[^1] && field.SequenceEqual(previous))
+            return previous;
+
+        return field.ToString();
     }
 
     /// <summary>
