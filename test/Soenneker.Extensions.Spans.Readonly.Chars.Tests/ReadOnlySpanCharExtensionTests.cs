@@ -7,6 +7,26 @@ namespace Soenneker.Extensions.Spans.Readonly.Chars.Tests;
 
 public sealed class ReadOnlySpanCharExtensionTests : UnitTest
 {
+    [Test]
+    public void Subsequence_handles_empty_longer_and_separated_patterns()
+    {
+        "abc".AsSpan().ContainsSubsequence("").Should().BeTrue();
+        "abc".AsSpan().ContainsSubsequence("abcd").Should().BeFalse();
+        "a-b-c-d-e-f".AsSpan().ContainsSubsequence("abcdef").Should().BeTrue();
+        "a-b-c-d-e-f".AsSpan().ContainsSubsequence("abcdfg").Should().BeFalse();
+    }
+
+    [Test]
+    public void Suffix_handles_vector_boundaries_and_unequal_lengths()
+    {
+        for (int i = 0; i <= 130; i++)
+        {
+            string tail = new string('a', i);
+            ("x" + tail).AsSpan().CommonSuffixLength("yy" + tail).Should().Be(i);
+            tail.AsSpan().CommonSuffixLength("y" + tail).Should().Be(i);
+        }
+    }
+
     #region IsWhiteSpace Tests
 
     [Test]

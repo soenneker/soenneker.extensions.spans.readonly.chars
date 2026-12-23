@@ -8,6 +8,8 @@ using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
+using System.Numerics;
+using System.Runtime.Intrinsics;
 
 namespace Soenneker.Extensions.Spans.Readonly.Chars;
 
@@ -791,5 +793,87 @@ public static class ReadOnlySpanCharExtension
     public static bool IsAscii(this ReadOnlySpan<char> span)
     {
         return Ascii.IsValid(span);
+    }
+
+    /// <summary>Returns whether the characters of the pattern occur in order, with gaps allowed.</summary>
+    public static bool ContainsSubsequence(this ReadOnlySpan<char> text, ReadOnlySpan<char> pattern)
+    {
+        if (pattern.Length > text.Length)
+            return false;
+
+        for (int attempt = 0; attempt < 4 && !pattern.IsEmpty; attempt++)
+        {
+            int skip = text[..(text.Length - pattern.Length + 1)].IndexOf(pattern[0]);
+            if (skip < 0)
+                return false;
+
+            text = text[(skip + 1)..];
+            pattern = pattern[1..];
+            int run = text.CommonPrefixLength(pattern);
+            text = text[run..];
+            pattern = pattern[run..];
+        }
+        // For many small gaps a simple scan costs less than repeated vector searches.
+        int matched = 0;
+        int slack = text.Length - pattern.Length;
+        for (int i = 0; matched < pattern.Length; i++)
+        {
+            if (text[i] == pattern[matched])
+                matched++;
+            else if (--slack < 0)
+                return false;
+        }
+
+        return true;
+    }
+
+    /// <summary>Counts matching UTF-16 code units at the ends of the two spans.</summary>
+    public static int CommonSuffixLength(this ReadOnlySpan<char> left, ReadOnlySpan<char> right)
+    {
+        int length = Math.Min(left.Length, right.Length);
+        int matched = 0;
+        if (Vector512.IsHardwareAccelerated)
+        {
+            while (length - matched >= 32)
+            {
+                var a = Vector512.Create(MemoryMarshal.Cast<char, ushort>(left[^(matched + 32)..]));
+                var b = Vector512.Create(MemoryMarshal.Cast<char, ushort>(right[^(matched + 32)..]));
+                uint different = ~(uint)Vector512.Equals(a, b).ExtractMostSignificantBits();
+                if (different != 0)
+                    return matched + BitOperations.LeadingZeroCount(different);
+
+                matched += 32;
+            }
+        }
+
+        if (Vector256.IsHardwareAccelerated)
+        {
+            while (length - matched >= 16)
+            {
+                var a = Vector256.Create(MemoryMarshal.Cast<char, ushort>(left[^(matched + 16)..]));
+                var b = Vector256.Create(MemoryMarshal.Cast<char, ushort>(right[^(matched + 16)..]));
+                uint different = Vector256.Equals(a, b).ExtractMostSignificantBits() ^ 0xffffu;
+                if (different != 0)
+                    return matched + BitOperations.LeadingZeroCount(different) - 16;
+
+                matched += 16;
+            }
+        }
+
+        if (Vector128.IsHardwareAccelerated && length - matched >= 8)
+        {
+            var a = Vector128.Create(MemoryMarshal.Cast<char, ushort>(left[^(matched + 8)..]));
+            var b = Vector128.Create(MemoryMarshal.Cast<char, ushort>(right[^(matched + 8)..]));
+            uint different = Vector128.Equals(a, b).ExtractMostSignificantBits() ^ 0xffu;
+            if (different != 0)
+                return matched + BitOperations.LeadingZeroCount(different) - 24;
+
+            matched += 8;
+        }
+
+        while (matched < length && left[^(matched + 1)] == right[^(matched + 1)])
+            matched++;
+
+        return matched;
     }
 }
